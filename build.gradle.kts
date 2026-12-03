@@ -18,6 +18,8 @@ repositories {
 
 dependencies {
     minecraft("com.mojang:minecraft:26.1.2")
+    compileOnly("org.lwjgl:lwjgl-glfw:3.4.1") { isTransitive = false }
+    compileOnly("org.lwjgl:lwjgl-sdl:3.4.3") { isTransitive = false }
     implementation("net.fabricmc:fabric-loader:0.19.3")
     implementation("me.shedaniel.cloth:cloth-config-fabric:26.1.154") {
         exclude(group = "net.fabricmc.fabric-api")

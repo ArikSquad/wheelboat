@@ -24,9 +24,9 @@ public final class WheelboatConfig {
     float combinedPedalsBrakeValue = 1.0F;
 
     int acceleratorAxis = 2;
-    boolean invertAccelerator = true;
-    float acceleratorRestingValue = -1.0F;
-    float acceleratorPressedValue = 1.0F;
+    boolean invertAccelerator;
+    float acceleratorRestingValue = 1.0F;
+    float acceleratorPressedValue = -1.0F;
     float acceleratorThreshold = 0.1F;
 
     int brakeAxis = 3;

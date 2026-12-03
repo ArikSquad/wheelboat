@@ -3,8 +3,6 @@ package eu.mikart.wheelboat;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.player.Input;
 import net.minecraft.world.entity.vehicle.boat.AbstractBoat;
-import org.jetbrains.annotations.NotNull;
-import org.lwjgl.glfw.GLFW;
 
 import java.nio.FloatBuffer;
 import java.util.Locale;
@@ -15,7 +13,8 @@ public final class WheelController {
 
     private final WheelboatConfig config = WheelboatConfig.current();
     private final ForceFeedbackManager forceFeedback = new ForceFeedbackManager();
-    private int selectedJoystick = -1;
+    private final WheelJoysticks joysticks = WheelJoysticks.create();
+    private WheelJoysticks.Device selectedJoystick;
     private int scanCooldown;
     private long nextAxisLog;
     private float capturedSteeringCenter;
@@ -88,33 +87,34 @@ public final class WheelController {
         }
 
         if (config.combinedPedals) {
-            float pedals = normalizeSteering(readAxis(axes, config.acceleratorAxis), config.combinedPedalsAcceleratorValue, config.combinedPedalsRestingValue, config.combinedPedalsBrakeValue);
+            float rawPedals = hasAxis(axes, config.acceleratorAxis) ? axes.get(config.acceleratorAxis) : config.combinedPedalsRestingValue;
+            float pedals = normalizeSteering(rawPedals, config.combinedPedalsAcceleratorValue, config.combinedPedalsRestingValue, config.combinedPedalsBrakeValue);
             if (config.invertCombinedPedals) {
                 pedals = -pedals;
             }
             accelerator = Math.max(0.0F, -pedals);
             brake = Math.max(0.0F, pedals);
         } else {
-            accelerator = normalizePedal(readAxis(axes, config.acceleratorAxis), config.acceleratorRestingValue, config.acceleratorPressedValue);
-            brake = normalizePedal(readAxis(axes, config.brakeAxis), config.brakeRestingValue, config.brakePressedValue);
-            if (config.invertAccelerator) {
-                accelerator = 1.0F - accelerator;
-            }
-            if (config.invertBrake) {
-                brake = 1.0F - brake;
-            }
+            accelerator = readPedal(axes, config.acceleratorAxis, config.acceleratorRestingValue, config.acceleratorPressedValue, config.invertAccelerator);
+            brake = readPedal(axes, config.brakeAxis, config.brakeRestingValue, config.brakePressedValue, config.invertBrake);
         }
     }
 
     private void resetConfiguredDevice() {
-        selectedJoystick = -1;
+        selectedJoystick = null;
+        joysticks.close();
+        scanCooldown = 0;
         hasCapturedSteeringCenter = false;
-        forceFeedback.close();
+        forceFeedback.update(new ForceFeedbackRequest(false, config.forceFeedbackDevice, 0.0F, 0.0F));
     }
 
     private FloatBuffer getAxes() {
-        if (selectedJoystick >= GLFW.GLFW_JOYSTICK_1 && GLFW.glfwJoystickPresent(selectedJoystick) && matchesConfiguredDevice(selectedJoystick)) {
-            return GLFW.glfwGetJoystickAxes(selectedJoystick);
+        if (selectedJoystick != null) {
+            FloatBuffer axes = joysticks.axes(selectedJoystick);
+            if (axes != null) {
+                return axes;
+            }
+            resetConfiguredDevice();
         }
 
         if (scanCooldown-- > 0) {
@@ -122,48 +122,43 @@ public final class WheelController {
         }
         scanCooldown = DEVICE_SCAN_INTERVAL_TICKS;
 
-        boolean preferWheelName = config.joystickId < 0 && config.deviceNameContains.isBlank();
-        return findAxes(preferWheelName);
-    }
-
-    private FloatBuffer findAxes(boolean requireWheelName) {
-        for (int joystick = GLFW.GLFW_JOYSTICK_1; joystick <= GLFW.GLFW_JOYSTICK_LAST; joystick++) {
-            if (!GLFW.glfwJoystickPresent(joystick) || !matchesConfiguredDevice(joystick) || (requireWheelName && !isLikelyWheel(GLFW.glfwGetJoystickName(joystick)))) {
+        for (WheelJoysticks.Device device : joysticks.devices()) {
+            if (!matchesConfiguredDevice(device)) {
                 continue;
             }
 
-            FloatBuffer axes = GLFW.glfwGetJoystickAxes(joystick);
-            if (axes == null) {
+            FloatBuffer axes = joysticks.axes(device);
+            if (axes == null || !hasAxis(axes, config.steeringAxis)) {
+                joysticks.close();
                 continue;
             }
 
-            selectedJoystick = joystick;
-            capturedSteeringCenter = readAxis(axes, config.steeringAxis);
+            selectedJoystick = device;
+            capturedSteeringCenter = axes.get(config.steeringAxis);
             hasCapturedSteeringCenter = true;
-            WheelboatClient.LOGGER.info("Using steering wheel device {}: {} ({}), captured steering center {}", joystick, GLFW.glfwGetJoystickName(joystick), GLFW.glfwGetJoystickGUID(joystick), capturedSteeringCenter);
+            WheelboatClient.LOGGER.info("Using steering wheel device {}: {}, captured steering center {}", device.index(), device.name(), capturedSteeringCenter);
             return axes;
         }
-
-        selectedJoystick = -1;
         return null;
     }
 
-    private boolean matchesConfiguredDevice(int joystick) {
-        if (config.joystickId >= 0 && joystick != config.joystickId) {
+    private boolean matchesConfiguredDevice(WheelJoysticks.Device device) {
+        if (config.joystickId >= 0 && device.index() != config.joystickId) {
             return false;
         }
-
-        String name = GLFW.glfwGetJoystickName(joystick);
-        return config.deviceNameContains.isBlank() || (name != null && name.toLowerCase(Locale.ROOT).contains(config.deviceNameContains.toLowerCase(Locale.ROOT)));
+        if (!config.deviceNameContains.isBlank()) {
+            return device.name() != null && device.name().toLowerCase(Locale.ROOT).contains(config.deviceNameContains.toLowerCase(Locale.ROOT));
+        }
+        return config.joystickId >= 0 || isLikelyWheel(device.name());
     }
 
-    private static boolean isLikelyWheel(final @NotNull String name) {
+    private static boolean isLikelyWheel(String name) {
         if (name == null) {
             return false;
         }
 
         String lowerName = name.toLowerCase(Locale.ROOT);
-        return lowerName.contains("wheel") || lowerName.contains("racing") || lowerName.contains("steering") || lowerName.contains("driving force");
+        return lowerName.contains("moza") || lowerName.contains("wheel") || lowerName.contains("racing") || lowerName.contains("steering") || lowerName.contains("driving force");
     }
 
     private void deactivate() {
@@ -178,11 +173,11 @@ public final class WheelController {
     }
 
     private static boolean isDrivingBoat(Minecraft client) {
-        return client.player != null && client.screen == null && client.player.getVehicle() instanceof AbstractBoat boat && boat.getControllingPassenger() == client.player;
+        return client.player != null && client.mouseHandler.isMouseGrabbed() && client.player.getVehicle() instanceof AbstractBoat boat && boat.getControllingPassenger() == client.player;
     }
 
     private void updateForceFeedback(Minecraft client) {
-        if (!config.forceFeedback || client.player == null || !(client.player.getVehicle() instanceof AbstractBoat boat)) {
+        if (!config.forceFeedback || !client.isWindowActive() || client.player == null || !(client.player.getVehicle() instanceof AbstractBoat boat)) {
             forceFeedback.update(new ForceFeedbackRequest(false, config.forceFeedbackDevice, 0.0F, 0.0F));
             return;
         }
@@ -195,7 +190,11 @@ public final class WheelController {
     }
 
     private static float readAxis(FloatBuffer axes, int index) {
-        return index < 0 || index >= axes.limit() ? 0.0F : axes.get(index);
+        return hasAxis(axes, index) ? axes.get(index) : 0.0F;
+    }
+
+    private static boolean hasAxis(FloatBuffer axes, int index) {
+        return index >= 0 && index < axes.limit();
     }
 
     private static float normalizeSteering(float value, float minimum, float center, float maximum) {
@@ -203,9 +202,13 @@ public final class WheelController {
         return range <= 0.0001F ? 0.0F : Math.clamp((value - center) / range, -1.0F, 1.0F);
     }
 
-    private static float normalizePedal(float value, float resting, float pressed) {
+    private static float readPedal(FloatBuffer axes, int index, float resting, float pressed, boolean inverted) {
         float range = pressed - resting;
-        return Math.abs(range) <= 0.0001F ? 0.0F : Math.clamp((value - resting) / range, 0.0F, 1.0F);
+        if (!hasAxis(axes, index) || Math.abs(range) <= 0.0001F) {
+            return 0.0F;
+        }
+        float amount = Math.clamp((axes.get(index) - resting) / range, 0.0F, 1.0F);
+        return inverted ? 1.0F - amount : amount;
     }
 
     private void logAxesIfEnabled(FloatBuffer axes) {

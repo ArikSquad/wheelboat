@@ -82,7 +82,7 @@ final class WheelboatConfigScreen {
             .setSaveConsumer(value -> config.invertCombinedPedals = value)
             .build());
         category.addEntry(entries.startBooleanToggle(Component.literal("Invert accelerator"), config.invertAccelerator)
-            .setDefaultValue(true)
+            .setDefaultValue(false)
             .setSaveConsumer(value -> config.invertAccelerator = value)
             .build());
         category.addEntry(entries.startBooleanToggle(Component.literal("Invert brake"), config.invertBrake)
@@ -102,6 +102,10 @@ final class WheelboatConfigScreen {
             .setMin(0)
             .setSaveConsumer(value -> config.brakeAxis = value)
             .build());
+        category.addEntry(floatEntry(entries, "Accelerator resting value", config.acceleratorRestingValue, 1.0F, -1.0F, 1.0F, value -> config.acceleratorRestingValue = value));
+        category.addEntry(floatEntry(entries, "Accelerator pressed value", config.acceleratorPressedValue, -1.0F, -1.0F, 1.0F, value -> config.acceleratorPressedValue = value));
+        category.addEntry(floatEntry(entries, "Brake resting value", config.brakeRestingValue, 1.0F, -1.0F, 1.0F, value -> config.brakeRestingValue = value));
+        category.addEntry(floatEntry(entries, "Brake pressed value", config.brakePressedValue, -1.0F, -1.0F, 1.0F, value -> config.brakePressedValue = value));
         category.addEntry(floatEntry(entries, "Accelerator threshold", config.acceleratorThreshold, 0.1F, 0.0F, 1.0F, value -> config.acceleratorThreshold = value));
         category.addEntry(floatEntry(entries, "Brake threshold", config.brakeThreshold, 0.1F, 0.0F, 1.0F, value -> config.brakeThreshold = value));
     }
